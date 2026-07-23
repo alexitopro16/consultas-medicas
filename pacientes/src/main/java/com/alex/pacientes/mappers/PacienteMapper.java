@@ -27,6 +27,7 @@ public class PacienteMapper implements CommonMapper<PacienteRequest, PacienteRes
                 .estadoRegistro(EstadoRegistro.ACTIVO)
                 .build();
     }
+
     @Override
     public PacienteResponse entidadAResponse(Paciente entidad) {
         if(entidad == null) return null;

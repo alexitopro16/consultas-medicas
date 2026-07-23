@@ -84,7 +84,7 @@ public class Medico {
         {
             throw new IllegalArgumentException("La disponibilidad es requerida");
         }
-        this.disponibilidad = disponibilidad;
+        this.disponibilidad = nuevaDisponibilidad;
     }
 
     public void eliminar() {

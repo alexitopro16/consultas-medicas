@@ -52,6 +52,13 @@ public class GlobalHandlerException {
         );
     }
 
+    @ExceptionHandler(ArgumentoNoValidoException.class)
+    public ResponseEntity<CustomErrorResponse> handleArgumentoNoValidoException(ArgumentoNoValidoException e) {
+        log.warn("Conflicto de negocio: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new CustomErrorResponse(HttpStatus.CONFLICT.value(), e.getMessage()));
+    }
+
     @ExceptionHandler(NoSuchElementException.class)
     public ResponseEntity<CustomErrorResponse> handleNoSuchElementException(NoSuchElementException e) {
         log.warn("No se encontró recurso: {}", e.getMessage());
