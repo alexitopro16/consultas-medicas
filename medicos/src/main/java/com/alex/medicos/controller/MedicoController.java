@@ -16,20 +16,24 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 public class MedicoController extends CommonController<MedicoRequest, MedicoResponse, MedicoService> {
 
+    private final MedicoService medicoService;
+
     public MedicoController(MedicoService service){
         super(service);
+        this.medicoService = service;
     }
 
     @GetMapping("/id-medico/{id}")
     public ResponseEntity<MedicoResponse> obtenerMedicoPorIdSinEstado(
             @PathVariable @Positive(message = "El ID debe ser positivo") Long id) {
-        return ResponseEntity.ok(service.obtenerMedicoPorIdSinEstado(id));
+        return ResponseEntity.ok(medicoService.obtenerMedicoPorIdSinEstado(id));
     }
 
     @PutMapping("/{idMedico}/disponibilidad/{idDisponibilidad}")
     public ResponseEntity<Void> actualizarDisponibilidadMedico(
             @PathVariable @Positive(message = "El idMedico debe ser positivo") Long idMedico,
             @PathVariable @Positive(message = "El idDisponibilidad debe ser positivo") Long idDisponibilidad) {
-        service.actualizarDisponibilidadMedico(idMedico, idDisponibilidad);
+        medicoService.actualizarDisponibilidadMedico(idMedico, idDisponibilidad);
         return ResponseEntity.noContent().build();
-    }}
+    }
+}

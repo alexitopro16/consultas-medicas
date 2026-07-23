@@ -1,72 +1,52 @@
 package com.alex.medicos.service;
 
+import com.alex.commons.clients.CitaClient;
 import com.alex.commons.dto.medicos.MedicoRequest;
 import com.alex.commons.dto.medicos.MedicoResponse;
 import com.alex.commons.enums.DisponibilidadMedico;
-import com.alex.commons.enums.EstadoRegistro;
 import com.alex.commons.enums.EspecialidadMedico;
+import com.alex.commons.enums.EstadoRegistro;
+import com.alex.commons.exceptions.ArgumentoNoValidoException;
+import com.alex.commons.exceptions.EntidadRelacionadaException;
 import com.alex.commons.exceptions.RecursoNoEncontradoException;
 import com.alex.medicos.entity.Medico;
-import com.alex.medicos.repository.MedicoRepository;
 import com.alex.medicos.mapper.MedicoMapper;
-import jakarta.transaction.Transactional;
+import com.alex.medicos.repository.MedicoRepository;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @AllArgsConstructor
 @Transactional
 @Slf4j
-public class MedicoServiceImpl implements MedicoService{
+public class MedicoServiceImpl implements MedicoService {
 
     private final MedicoRepository medicoRepository;
     private final MedicoMapper medicoMapper;
-
-    @Override
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public List<MedicoResponse> listar() {
-        return medicoRepository.findAll().stream()
-                .map(medicoMapper::entidadAResponse).toList();
-    }
-
-    @Override
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public MedicoResponse obtenerPorId(Long id) {
-        return medicoMapper.entidadAResponse(obtenerMedicoActivoOException(id));
-    }
-
-    @Override
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public MedicoResponse obtenerMedicoPorIdSinEstado(Long id) {
-        log.info("Buscando médico sin estado con id {}", id);
-        return medicoMapper.entidadAResponse(medicoRepository.findById(id)
-                .orElseThrow(() -> new RecursoNoEncontradoException(
-                        "Médico no encontrado con id: " + id)));
-    }
+    private final CitaClient citaClient;
 
     @Override
     public MedicoResponse registrar(MedicoRequest request) {
-        log.info("Registrando nuevo médico {}", request.nombre());
+        log.info("Iniciando registro para el médico con email: {}", request.email());
         validarDatosUnicos(request);
         Medico medico = medicoMapper.requestAEntidad(request);
-        medico.actualizarEspecialidad(
-                EspecialidadMedico.obtenerEspecialidadPorCodigo(request.idEspecialidad())
-        );
+        medico.actualizarEspecialidad(EspecialidadMedico.obtenerEspecialidadPorCodigo(request.idEspecialidad()));
         medicoRepository.save(medico);
-        log.info("Nuevo médico registrado: {}", medico.getNombre());
+        log.info("Médico registrado con éxito con ID: {}", medico.getId());
         return medicoMapper.entidadAResponse(medico);
     }
 
     @Override
     public MedicoResponse actualizar(MedicoRequest request, Long id) {
-        Medico medico = obtenerMedicoActivoOException(id);
-        log.info("Actualizando Médico con id: {}", id);
-
+        log.info("Iniciando actualización para el médico con ID: {}", id);
+        validarOperacionSobreMedico(id);
         validarCambiosUnicos(request, id);
-
+        Medico medico = obtenerMedicoActivoOException(id);
         medico.actualizar(
                 request.nombre(),
                 request.apellidoPaterno(),
@@ -78,71 +58,101 @@ public class MedicoServiceImpl implements MedicoService{
                 EspecialidadMedico.obtenerEspecialidadPorCodigo(request.idEspecialidad()),
                 medico.getDisponibilidad()
         );
-
-        log.info("Médico actualizado con éxito: {}", id);
+        medicoRepository.save(medico);
+        log.info("Médico con ID: {} actualizado con éxito.", id);
         return medicoMapper.entidadAResponse(medico);
     }
 
     @Override
     public void eliminar(Long id) {
+        log.info("Iniciando eliminación lógica para el médico con ID: {}", id);
+        validarOperacionSobreMedico(id);
         Medico medico = obtenerMedicoActivoOException(id);
-        log.info("Eliminando Médico con id: {}", id);
         medico.eliminar();
-        log.info("Médico con id {} ha sido eliminado", id);
+        medicoRepository.save(medico);
+        log.info("Médico con ID: {} marcado como ELIMINADO.", id);
     }
 
     @Override
     public void actualizarDisponibilidadMedico(Long idMedico, Long idDisponibilidad) {
+        log.info("Iniciando actualización de disponibilidad para el médico con ID: {}", idMedico);
         Medico medico = obtenerMedicoActivoOException(idMedico);
-        log.info("Actualizando la disponibilidad del médico con id: {}", idMedico);
-        DisponibilidadMedico nuevaDisponibilidad = DisponibilidadMedico
-                .obtenerDisponibilidadPorCodigo(idDisponibilidad);
-        DisponibilidadMedico anteriorDisponibilidad = medico.getDisponibilidad();
+        DisponibilidadMedico nuevaDisponibilidad = DisponibilidadMedico.obtenerDisponibilidadPorCodigo(idDisponibilidad);
         medico.actualizarDisponibilidad(nuevaDisponibilidad);
-        log.info("Disponibilidad del médico con id {} cambió de {} a {}",
-                idMedico, anteriorDisponibilidad, nuevaDisponibilidad);
+        medicoRepository.save(medico);
+        log.info("Disponibilidad del médico con ID: {} actualizada a {}.", idMedico, nuevaDisponibilidad.getDescripcion());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<MedicoResponse> listar() {
+        log.info("Listando todos los médicos activos");
+        return medicoRepository.findByEstadoRegistro(EstadoRegistro.ACTIVO)
+                .stream()
+                .map(medicoMapper::entidadAResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MedicoResponse obtenerPorId(Long id) {
+        log.info("Obteniendo médico activo con ID: {}", id);
+        Medico medico = obtenerMedicoActivoOException(id);
+        return medicoMapper.entidadAResponse(medico);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MedicoResponse obtenerMedicoPorIdSinEstado(Long id) {
+        log.info("Obteniendo médico (cualquier estado) con ID: {}", id);
+        Medico medico = medicoRepository.findById(id)
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró el médico con ID: " + id));
+        return medicoMapper.entidadAResponse(medico);
     }
 
     private Medico obtenerMedicoActivoOException(Long id) {
         return medicoRepository.findByIdAndEstadoRegistro(id, EstadoRegistro.ACTIVO)
-                .orElseThrow(() -> new RecursoNoEncontradoException("Médico activo no encontrado con id: " + id));
+                .orElseThrow(() -> new RecursoNoEncontradoException("No se encontró un médico activo con ID: " + id));
     }
 
-    public void validarDatosUnicos(MedicoRequest request) {
-        log.info("Validando email único...");
-        if (medicoRepository.existsByEmailIgnoreCaseAndEstadoRegistro(
-                request.email().trim(), EstadoRegistro.ACTIVO)) {
-            throw new IllegalArgumentException("Ya existe un médico activo registrado con el email: " + request.email());
+    private void validarDatosUnicos(MedicoRequest request) {
+        if (medicoRepository.existsByEmailIgnoreCaseAndEstadoRegistro(request.email(), EstadoRegistro.ACTIVO)) {
+            throw new ArgumentoNoValidoException("El email " + request.email() + " ya está en uso por otro médico activo.");
         }
-        log.info("Validando teléfono único...");
-        if (medicoRepository.existsByTelefonoAndEstadoRegistro(
-                request.telefono().trim(), EstadoRegistro.ACTIVO)) {
-            throw new IllegalArgumentException("Ya existe un médico activo registrado con el teléfono: " + request.telefono());
+        if (medicoRepository.existsByTelefonoAndEstadoRegistro(request.telefono(), EstadoRegistro.ACTIVO)) {
+            throw new ArgumentoNoValidoException("El teléfono " + request.telefono() + " ya está en uso por otro médico activo.");
         }
-        log.info("Validando cédula profesional única...");
-        if (medicoRepository.existsByCedulaProfesionalIgnoreCaseAndEstadoRegistro(
-                request.cedulaProfesional().trim(), EstadoRegistro.ACTIVO)) {
-            throw new IllegalArgumentException("Ya existe un médico activo registrado con la cédula profesional: " + request.cedulaProfesional());
+        if (medicoRepository.existsByCedulaProfesionalIgnoreCaseAndEstadoRegistro(request.cedulaProfesional(), EstadoRegistro.ACTIVO)) {
+            throw new ArgumentoNoValidoException("La cédula profesional " + request.cedulaProfesional() + " ya está en uso por otro médico activo.");
         }
     }
 
-    public void validarCambiosUnicos(MedicoRequest request, Long id) {
-        log.info("Validando cambio en email único...");
-        if (medicoRepository.existsByEmailIgnoreCaseAndEstadoRegistroAndIdNot(
-                request.email().trim(), EstadoRegistro.ACTIVO, id)) {
-            throw new IllegalArgumentException("Ya existe otro médico activo registrado con el email: " + request.email());
+    private void validarCambiosUnicos(MedicoRequest request, Long id) {
+        if (medicoRepository.existsByEmailIgnoreCaseAndIdNot(request.email(), id)) {
+            throw new ArgumentoNoValidoException("El email " + request.email() + " ya está en uso por otro médico.");
+        }
+        if (medicoRepository.existsByTelefonoAndIdNot(request.telefono(), id)) {
+            throw new ArgumentoNoValidoException("El teléfono " + request.telefono() + " ya está en uso por otro médico.");
+        }
+        if (medicoRepository.existsByCedulaProfesionalIgnoreCaseAndIdNot(request.cedulaProfesional(), id)) {
+            throw new ArgumentoNoValidoException("La cédula profesional " + request.cedulaProfesional() + " ya está en uso por otro médico.");
+        }
+    }
+
+    private void validarOperacionSobreMedico(Long idMedico) {
+        log.info("Validando si el médico con ID: {} tiene citas que impiden la operación...", idMedico);
+        List<String> estadosBloqueantes = List.of("CONFIRMADA", "EN_CURSO");
+        boolean tieneCitasActivas = false;
+        try {
+            tieneCitasActivas = citaClient.medicoTieneCitasConEstados(idMedico, estadosBloqueantes);
+        } catch (Exception e) {
+            log.error("No se pudo contactar al servicio de Citas. Asumiendo que la operación no es segura.", e);
+            throw new EntidadRelacionadaException("No se pudo verificar el estado de las citas del médico. Operación cancelada por seguridad.");
         }
 
-        log.info("Validando cambio en teléfono único...");
-        if (medicoRepository.existsByTelefonoAndEstadoRegistroAndIdNot(
-                request.telefono().trim(), EstadoRegistro.ACTIVO, id)) {
-            throw new IllegalArgumentException("Ya existe otro médico activo registrado con el teléfono: " + request.telefono());
+        if (tieneCitasActivas) {
+            throw new EntidadRelacionadaException("El médico con ID " + idMedico + " no puede ser modificado o eliminado porque tiene citas confirmadas o en curso.");
         }
-
-        log.info("Validando cambio en cédula profesional única...");
-        if (medicoRepository.existsByCedulaProfesionalIgnoreCaseAndEstadoRegistroAndIdNot(
-                request.cedulaProfesional().trim(), EstadoRegistro.ACTIVO, id)) {
-            throw new IllegalArgumentException("Ya existe otra médico activo registrado con la cédula profesional: " + request.cedulaProfesional());
-        }
+        log.info("Validación de citas superada para el médico con ID: {}", idMedico);
     }
 }

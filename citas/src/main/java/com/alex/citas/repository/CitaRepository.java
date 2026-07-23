@@ -16,6 +16,7 @@ public interface CitaRepository extends JpaRepository<Cita, Long> {
 
     Optional<Cita> findByIdAndEstadoRegistro(Long id, EstadoRegistro estadoRegistro);
 
-    boolean existsByIdPacienteAndEstadoCitaInAndEstadoRegistro
-            (Long idPaciente, List<EstadoCita> estadosCita, EstadoRegistro estadoRegistro);
+    boolean existsByIdPacienteAndEstadoCitaInAndEstadoRegistro(Long idPaciente, List<EstadoCita> estadosCita, EstadoRegistro estadoRegistro);
+
+    boolean existsByIdMedicoAndEstadoCitaInAndEstadoRegistro(Long idMedico, List<EstadoCita> estadosCita, EstadoRegistro estadoRegistro);
 }

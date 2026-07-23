@@ -27,7 +27,9 @@ spring:
             - id: citas
               uri: lb://citas
               predicates:
-                - Path=/api/citas/**
+                - Path=/api/citas, /api/citas/**
+              filters:
+                - StripPrefix=1
 
 server:
   port: 8090

@@ -12,6 +12,7 @@
         <option value="$PROJECT_DIR$/medicos/pom.xml" />
         <option value="$PROJECT_DIR$/pacientes/pom.xml" />
         <option value="$PROJECT_DIR$/citas/pom.xml" />
+        <option value="$PROJECT_DIR$/authorization_/pom.xml" />
       </list>
     </option>
   </component>
