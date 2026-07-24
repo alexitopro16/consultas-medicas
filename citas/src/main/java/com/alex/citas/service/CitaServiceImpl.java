@@ -157,7 +157,12 @@ public class CitaServiceImpl implements CitaService {
     }
 
     private void validarReglasDeNegocioParaCreacion(PacienteResponse paciente, MedicoResponse medico) {
-        if (pacienteTieneCitasConEstados(paciente.id(), List.of("PENDIENTE", "CONFIRMADA", "EN_CURSO"))) {
+        List<String> estadosBloqueantes = List.of(
+                EstadoCita.PENDIENTE.name(),
+                EstadoCita.CONFIRMADA.name(),
+                EstadoCita.EN_CURSO.name()
+        );
+        if (pacienteTieneCitasConEstados(paciente.id(), estadosBloqueantes)) {
             throw new ArgumentoNoValidoException("El paciente ya cuenta con una cita activa en proceso.");
         }
         if (medico.idDisponibilidad() != 1L) {
