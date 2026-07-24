@@ -60,6 +60,7 @@ public class PacienteServiceImpl implements PacienteService {
                 request.telefono(),
                 request.direccion()
         );
+        pacienteRepository.save(paciente);
         log.info("Paciente con ID: {} actualizado con éxito.", id);
         return pacienteMapper.entidadAResponse(paciente);
     }
@@ -70,6 +71,7 @@ public class PacienteServiceImpl implements PacienteService {
         validarOperacionSobrePaciente(id);
         Paciente paciente = obtenerPacienteActivoOExcepcion(id);
         paciente.eliminar();
+        pacienteRepository.save(paciente);
         log.info("Paciente con ID: {} marcado como ELIMINADO.", id);
     }
 
@@ -115,11 +117,11 @@ public class PacienteServiceImpl implements PacienteService {
     }
 
     private void validarCambiosUnicos(PacienteRequest request, Long id) {
-        if (pacienteRepository.existsByEmailIgnoreCaseAndIdNotAndEstadoRegistro(request.email(), id, EstadoRegistro.ACTIVO)) {
-            throw new ArgumentoNoValidoException("El email " + request.email() + " ya está en uso por otro paciente activo.");
+        if (pacienteRepository.existsByEmailIgnoreCaseAndIdNot(request.email(), id)) {
+            throw new ArgumentoNoValidoException("El email " + request.email() + " ya está en uso por otro paciente.");
         }
-        if (pacienteRepository.existsByTelefonoAndIdNotAndEstadoRegistro(request.telefono(), id, EstadoRegistro.ACTIVO)) {
-            throw new ArgumentoNoValidoException("El teléfono " + request.telefono() + " ya está en uso por otro paciente activo.");
+        if (pacienteRepository.existsByTelefonoAndIdNot(request.telefono(), id)) {
+            throw new ArgumentoNoValidoException("El teléfono " + request.telefono() + " ya está en uso por otro paciente.");
         }
     }
 

@@ -4,21 +4,23 @@ import com.alex.citas.dto.CitaRequest;
 import com.alex.citas.dto.CitaResponse;
 import com.alex.citas.entity.Cita;
 import com.alex.citas.enums.EstadoCita;
-import com.alex.citas.mapper.CitaMapper;
-import com.alex.citas.repository.CitaRepository;
 import com.alex.commons.clients.MedicoClient;
 import com.alex.commons.clients.PacienteClient;
 import com.alex.commons.dto.medicos.MedicoResponse;
 import com.alex.commons.dto.pacientes.PacienteResponse;
+import com.alex.commons.enums.DisponibilidadMedico;
 import com.alex.commons.enums.EstadoRegistro;
 import com.alex.commons.exceptions.ArgumentoNoValidoException;
 import com.alex.commons.exceptions.RecursoNoEncontradoException;
+import com.alex.citas.mapper.CitaMapper;
+import com.alex.citas.repository.CitaRepository;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @AllArgsConstructor
@@ -31,34 +33,19 @@ public class CitaServiceImpl implements CitaService {
     private final MedicoClient medicoClient;
     private final PacienteClient pacienteClient;
 
-    private static final Long DISPONIBILIDAD_DISPONIBLE = 1L;
-    private static final Long DISPONIBILIDAD_EN_CONSULTA = 2L;
-    private static final Long DISPONIBILIDAD_NO_DISPONIBLE = 5L;
-
     @Override
     public CitaResponse registrar(CitaRequest request) {
         log.info("Iniciando registro de cita para Paciente ID: {} y Médico ID: {}", request.idPaciente(), request.idMedico());
 
         PacienteResponse paciente = obtenerPacienteActivo(request.idPaciente());
-
-        boolean pacienteTieneCitaActiva = citaRepository.existsByIdPacienteAndEstadoCitaInAndEstadoRegistro(
-                request.idPaciente(),
-                List.of(EstadoCita.PENDIENTE, EstadoCita.CONFIRMADA, EstadoCita.EN_CURSO),
-                EstadoRegistro.ACTIVO
-        );
-        if (pacienteTieneCitaActiva) {
-            throw new ArgumentoNoValidoException("El paciente ya cuenta con una cita activa en proceso.");
-        }
-
         MedicoResponse medico = obtenerActivo(request.idMedico());
-        if (!DISPONIBILIDAD_DISPONIBLE.equals(medico.idDisponibilidad())) {
-            throw new ArgumentoNoValidoException("El médico seleccionado no se encuentra en estado DISPONIBLE.");
-        }
+
+        validarReglasDeNegocioParaCreacion(paciente, medico);
 
         Cita cita = citaMapper.requestAEntidad(request);
         Cita citaGuardada = citaRepository.save(cita);
 
-        medicoClient.actualizarDisponibilidadMedico(medico.id(), DISPONIBILIDAD_NO_DISPONIBLE);
+        sincronizarDisponibilidadMedico(citaGuardada.getIdMedico(), citaGuardada.getEstadoCita());
 
         log.info("Cita registrada exitosamente con ID: {}", citaGuardada.getId());
 
@@ -69,13 +56,11 @@ public class CitaServiceImpl implements CitaService {
     public void actualizarEstadosCita(Long idCita, Long idEstadoCita) {
         Cita cita = obtenerCitaOException(idCita);
         EstadoCita nuevoEstado = EstadoCita.obtenerEstadoCitaPorCodigo(idEstadoCita);
-        EstadoCita estadoActual = cita.getEstadoCita();
 
-        log.info("Cambiando estado de cita ID: {} de {} a {}", idCita, estadoActual, nuevoEstado);
-
-        validarTransicionEstado(estadoActual, nuevoEstado);
+        log.info("Cambiando estado de cita ID: {} de {} a {}", idCita, cita.getEstadoCita(), nuevoEstado);
 
         cita.actualizarEstadoCita(nuevoEstado);
+        citaRepository.save(cita);
 
         sincronizarDisponibilidadMedico(cita.getIdMedico(), nuevoEstado);
 
@@ -85,21 +70,19 @@ public class CitaServiceImpl implements CitaService {
     @Override
     public CitaResponse actualizar(CitaRequest request, Long id) {
         Cita cita = obtenerCitaOException(id);
-
         log.info("Actualizando cita con id: {}", id);
 
-        if (cita.getEstadoCita() != EstadoCita.PENDIENTE && cita.getEstadoCita() != EstadoCita.CONFIRMADA) {
-            throw new ArgumentoNoValidoException("Solo se pueden actualizar citas en estado PENDIENTE o CONFIRMADA.");
-        }
+        cita.validarActualizacionPermitida();
 
         if (!cita.getIdMedico().equals(request.idMedico())) {
+            MedicoResponse medicoAnterior = obtenerMedicoSinEstado(cita.getIdMedico());
             MedicoResponse nuevoMedico = obtenerActivo(request.idMedico());
-            if (!DISPONIBILIDAD_DISPONIBLE.equals(nuevoMedico.idDisponibilidad())) {
+
+            if (nuevoMedico.idDisponibilidad() != 1L) {
                 throw new ArgumentoNoValidoException("El nuevo médico asignado no está DISPONIBLE.");
             }
-
-            medicoClient.actualizarDisponibilidadMedico(cita.getIdMedico(), DISPONIBILIDAD_DISPONIBLE);
-            medicoClient.actualizarDisponibilidadMedico(nuevoMedico.id(), DISPONIBILIDAD_NO_DISPONIBLE);
+            sincronizarDisponibilidadMedico(medicoAnterior.id(), EstadoCita.CANCELADA);
+            sincronizarDisponibilidadMedico(nuevoMedico.id(), cita.getEstadoCita());
         }
 
         cita.actualizar(
@@ -107,6 +90,8 @@ public class CitaServiceImpl implements CitaService {
                 request.idMedico(),
                 request.fechaCita(),
                 request.sintomas());
+
+        citaRepository.save(cita);
 
         return citaMapper.entidadAResponse(
                 cita,
@@ -117,18 +102,16 @@ public class CitaServiceImpl implements CitaService {
     @Override
     public void eliminar(Long id) {
         Cita cita = obtenerCitaOException(id);
-
         log.info("Eliminando de forma lógica la cita con id: {}", id);
 
-        if (cita.getEstadoCita() == EstadoCita.CONFIRMADA || cita.getEstadoCita() == EstadoCita.EN_CURSO) {
-            throw new ArgumentoNoValidoException("No se puede eliminar una cita en estado CONFIRMADA o EN_CURSO.");
-        }
+        cita.validarEliminacionPermitida();
 
-        if (cita.getEstadoCita() == EstadoCita.PENDIENTE) {
-            medicoClient.actualizarDisponibilidadMedico(cita.getIdMedico(), DISPONIBILIDAD_DISPONIBLE);
+        if (cita.getEstadoCita() == EstadoCita.PENDIENTE || cita.getEstadoCita() == EstadoCita.CONFIRMADA) {
+            sincronizarDisponibilidadMedico(cita.getIdMedico(), EstadoCita.CANCELADA);
         }
 
         cita.eliminar();
+        citaRepository.save(cita);
 
         log.info("Cita con id {} marcada como eliminada correctamente", id);
     }
@@ -138,7 +121,7 @@ public class CitaServiceImpl implements CitaService {
         log.info("Verificando si el paciente {} tiene citas en estados {}", idPaciente, estados);
         List<EstadoCita> estadosCita = estados.stream()
                 .map(EstadoCita::valueOf)
-                .toList();
+                .collect(Collectors.toList());
         return citaRepository.existsByIdPacienteAndEstadoCitaInAndEstadoRegistro(idPaciente, estadosCita, EstadoRegistro.ACTIVO);
     }
 
@@ -147,7 +130,7 @@ public class CitaServiceImpl implements CitaService {
         log.info("Verificando si el médico {} tiene citas en estados {}", idMedico, estados);
         List<EstadoCita> estadosCita = estados.stream()
                 .map(EstadoCita::valueOf)
-                .toList();
+                .collect(Collectors.toList());
         return citaRepository.existsByIdMedicoAndEstadoCitaInAndEstadoRegistro(idMedico, estadosCita, EstadoRegistro.ACTIVO);
     }
 
@@ -173,28 +156,19 @@ public class CitaServiceImpl implements CitaService {
                 obtenerMedicoSinEstado(cita.getIdMedico()));
     }
 
-
-    private void validarTransicionEstado(EstadoCita actual, EstadoCita nuevo) {
-        boolean esValida = switch (actual) {
-            case PENDIENTE -> nuevo == EstadoCita.CONFIRMADA || nuevo == EstadoCita.CANCELADA;
-            case CONFIRMADA -> nuevo == EstadoCita.EN_CURSO || nuevo == EstadoCita.CANCELADA;
-            case EN_CURSO -> nuevo == EstadoCita.FINALIZADA || nuevo == EstadoCita.CANCELADA;
-            case FINALIZADA, CANCELADA -> false;
-        };
-
-        if (!esValida) {
-            throw new ArgumentoNoValidoException("Transición de estado no permitida desde " + actual + " hacia " + nuevo);
+    private void validarReglasDeNegocioParaCreacion(PacienteResponse paciente, MedicoResponse medico) {
+        if (pacienteTieneCitasConEstados(paciente.id(), List.of("PENDIENTE", "CONFIRMADA", "EN_CURSO"))) {
+            throw new ArgumentoNoValidoException("El paciente ya cuenta con una cita activa en proceso.");
+        }
+        if (medico.idDisponibilidad() != 1L) {
+            throw new ArgumentoNoValidoException("El médico seleccionado no se encuentra en estado DISPONIBLE.");
         }
     }
 
-    private void sincronizarDisponibilidadMedico(Long idMedico, EstadoCita nuevoEstadoCita) {
-        Long nuevaDisponibilidad = switch (nuevoEstadoCita) {
-            case PENDIENTE, CONFIRMADA -> DISPONIBILIDAD_NO_DISPONIBLE;
-            case EN_CURSO -> DISPONIBILIDAD_EN_CONSULTA;
-            case FINALIZADA, CANCELADA -> DISPONIBILIDAD_DISPONIBLE;
-        };
-
-        medicoClient.actualizarDisponibilidadMedico(idMedico, nuevaDisponibilidad);
+    private void sincronizarDisponibilidadMedico(Long idMedico, EstadoCita estadoCita) {
+        DisponibilidadMedico nuevaDisponibilidad = estadoCita.getDisponibilidadMedicoResultante();
+        log.info("Sincronizando disponibilidad del médico {} al estado {}", idMedico, nuevaDisponibilidad);
+        medicoClient.actualizarDisponibilidadMedico(idMedico, nuevaDisponibilidad.getCodigo());
     }
 
     private Cita obtenerCitaOException(Long id) {
@@ -203,22 +177,18 @@ public class CitaServiceImpl implements CitaService {
     }
 
     private MedicoResponse obtenerActivo(Long id) {
-        log.info("Buscando médico activo con id {} en el servicio remoto...", id);
         return medicoClient.obtenerMedicoActivoPorId(id);
     }
 
     private MedicoResponse obtenerMedicoSinEstado(Long id) {
-        log.info("Buscando médico sin estado con id {} en el servicio remoto...", id);
         return medicoClient.obtenerMedicoSinEstadoPorId(id);
     }
 
     private PacienteResponse obtenerPacienteActivo(Long id) {
-        log.info("Buscando paciente activo con id {} en el servicio remoto...", id);
         return pacienteClient.obtenerPacienteActivoPorId(id);
     }
 
     private PacienteResponse obtenerPacienteSinEstado(Long id) {
-        log.info("Buscando paciente sin estado con id {} en el servicio remoto...", id);
         return pacienteClient.obtenerPacienteSinEstadoPorId(id);
     }
 }

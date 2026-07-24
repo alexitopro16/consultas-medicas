@@ -102,14 +102,14 @@ public class Cita {
     }
 
 
-    private void validarEliminacionPermitida() {
+    public void validarEliminacionPermitida() {
         validarNoEliminado();
         if(!this.estadoCita.isEliminable())
             throw new IllegalStateException("La cita con estado "
                 + this.estadoCita + " no puede eliminarse");
     }
 
-    private void validarActualizacionPermitida() {
+    public void validarActualizacionPermitida() {
         validarNoEliminado();
         if(!this.estadoCita.isActualizable())
             throw new IllegalStateException("La cita con estado "

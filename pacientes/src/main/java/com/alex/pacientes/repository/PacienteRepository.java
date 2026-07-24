@@ -15,14 +15,10 @@ public interface PacienteRepository extends JpaRepository<Paciente, Long> {
     Optional<Paciente> findByIdAndEstadoRegistro(Long id, EstadoRegistro estadoRegistro);
 
     boolean existsByEmailIgnoreCaseAndEstadoRegistro(String email, EstadoRegistro estadoRegistro);
-
-    boolean existsByEmailIgnoreCaseAndIdNotAndEstadoRegistro(String email, Long id, EstadoRegistro estadoRegistro);
-
     boolean existsByTelefonoAndEstadoRegistro(String telefono, EstadoRegistro estadoRegistro);
-
-    boolean existsByTelefonoAndIdNotAndEstadoRegistro(String telefono, Long id, EstadoRegistro estadoRegistro);
-
     boolean existsByNumExpedienteIgnoreCaseAndEstadoRegistro(String numExpediente, EstadoRegistro estadoRegistro);
 
-    boolean existsByNumExpedienteIgnoreCaseAndIdNotAndEstadoRegistro(String numExpediente, Long id, EstadoRegistro estadoRegistro);
+    boolean existsByEmailIgnoreCaseAndIdNot(String email, Long id);
+    boolean existsByTelefonoAndIdNot(String telefono, Long id);
+    boolean existsByNumExpedienteIgnoreCaseAndIdNot(String numExpediente, Long id);
 }
